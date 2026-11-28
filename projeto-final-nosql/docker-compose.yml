@@ -1,0 +1,58 @@
+# Infraestrutura de persistência do Leilão TCG (ambiente de desenvolvimento).
+# Em produção cada família roda em cluster (ver README): Redis Cluster com
+# réplicas, Cassandra com RF=3 / QUORUM, MongoDB replica set e Neo4j cluster.
+name: leilao-tcg
+
+services:
+  redis:            # Chave-Valor: estado do leilão ativo, ranking (Sorted Set), cartas em alta
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports: ["6379:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  cassandra:        # Wide-Column: histórico de lances, preços por carta, vendas por vendedor
+    image: cassandra:5.0
+    ports: ["9042:9042"]
+    environment:
+      CASSANDRA_CLUSTER_NAME: leilao-tcg
+      CASSANDRA_DC: dc1
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      MAX_HEAP_SIZE: 1G
+      HEAP_NEWSIZE: 200M
+    volumes: [cassandra-data:/var/lib/cassandra]
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'describe keyspaces' > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  mongo:            # Documento: catálogo de cartas (schema-on-read)
+    image: mongo:8
+    ports: ["27017:27017"]
+    volumes: [mongo-data:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      retries: 10
+
+  neo4j:            # Grafo: similaridade / sinergia entre cartas
+    image: neo4j:5-community
+    ports: ["7474:7474", "7687:7687"]
+    environment:
+      NEO4J_AUTH: neo4j/leilaotcg123
+      NEO4J_server_memory_heap_max__size: 512m
+    volumes: [neo4j-data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 > /dev/null || exit 1"]
+      interval: 5s
+      retries: 20
+
+volumes:
+  redis-data:
+  cassandra-data:
+  mongo-data:
+  neo4j-data:
